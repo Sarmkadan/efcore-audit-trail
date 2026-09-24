@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/efcore-audit-trail/">
+    <Project Path="src/efcore-audit-trail/EfCoreAuditTrail.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/efcore-audit-trail.Tests/">
+    <Project Path="tests/efcore-audit-trail.Tests/EfCoreAuditTrail.Tests.csproj" />
+  </Folder>
+</Solution>
