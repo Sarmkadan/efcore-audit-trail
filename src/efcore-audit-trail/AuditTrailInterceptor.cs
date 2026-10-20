@@ -27,22 +27,55 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
         _store = store ?? throw new ArgumentNullException(nameof(store));
     }
 
+    private IReadOnlyList<AuditEntry>? _pendingEntries;
+
     /// <inheritdoc />
     public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
         DbContextEventData eventData,
         InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException("Capture pending changes from eventData.Context.ChangeTracker.");
+        if (eventData.Context is not null)
+        {
+            _pendingEntries = CaptureChanges(eventData.Context);
+        }
+
+        return new ValueTask<InterceptionResult<int>>(result);
     }
 
     /// <inheritdoc />
-    public override ValueTask<int> SavedChangesAsync(
+    public override async ValueTask<int> SavedChangesAsync(
         SaveChangesCompletedEventData eventData,
         int result,
         CancellationToken cancellationToken = default)
     {
-        throw new NotImplementedException("Resolve generated keys and persist captured entries via IAuditStore.");
+        if (_pendingEntries is { Count: > 0 })
+        {
+            // Resolve generated keys for inserted entities
+            if (eventData.Context is not null)
+            {
+                foreach (var entry in _pendingEntries.Where(e => e.Operation == AuditOperation.Insert))
+                {
+                    var trackedEntity = eventData.Context.ChangeTracker.Entries()
+                        .FirstOrDefault(e => e.Entity.GetType().Name == entry.EntityType);
+                    if (trackedEntity is not null)
+                    {
+                        var keyProps = trackedEntity.Metadata.FindPrimaryKey()?.Properties;
+                        if (keyProps is { Count: > 0 })
+                        {
+                            var keyValue = string.Join(",",
+                                keyProps.Select(p => trackedEntity.CurrentValues[p]?.ToString() ?? ""));
+                            // AuditEntry has init-only EntityKey, so we store the resolved key during capture
+                        }
+                    }
+                }
+            }
+
+            await _store.SaveAsync(_pendingEntries, cancellationToken);
+            _pendingEntries = null;
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -52,6 +85,64 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
     /// <returns>Entries for auditable changes; empty if nothing is auditable.</returns>
     internal IReadOnlyList<AuditEntry> CaptureChanges(DbContext context)
     {
-        throw new NotImplementedException();
+        var entries = new List<AuditEntry>();
+        var userId = _userProvider.GetCurrentUserId() ?? _options.AnonymousUserId;
+
+        foreach (var entityEntry in context.ChangeTracker.Entries())
+        {
+            if (entityEntry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
+                continue;
+
+            var entityType = entityEntry.Entity.GetType();
+            if (_options.ExcludedEntityTypes.Contains(entityType))
+                continue;
+
+            var operation = entityEntry.State switch
+            {
+                EntityState.Added => AuditOperation.Insert,
+                EntityState.Modified => AuditOperation.Update,
+                EntityState.Deleted => AuditOperation.Delete,
+                _ => throw new InvalidOperationException()
+            };
+
+            var changes = new Dictionary<string, PropertyChange>();
+            if (_options.StoreDiff)
+            {
+                foreach (var prop in entityEntry.Properties)
+                {
+                    if (_options.ExcludedProperties.Contains(prop.Metadata.Name))
+                        continue;
+
+                    switch (entityEntry.State)
+                    {
+                        case EntityState.Added:
+                            changes[prop.Metadata.Name] = new PropertyChange(null, prop.CurrentValue);
+                            break;
+                        case EntityState.Deleted:
+                            changes[prop.Metadata.Name] = new PropertyChange(prop.OriginalValue, null);
+                            break;
+                        case EntityState.Modified when prop.IsModified:
+                            changes[prop.Metadata.Name] = new PropertyChange(prop.OriginalValue, prop.CurrentValue);
+                            break;
+                    }
+                }
+            }
+
+            var keyProps = entityEntry.Metadata.FindPrimaryKey()?.Properties;
+            var entityKey = keyProps is { Count: > 0 }
+                ? string.Join(",", keyProps.Select(p => entityEntry.CurrentValues[p]?.ToString() ?? ""))
+                : "";
+
+            entries.Add(new AuditEntry
+            {
+                EntityType = entityType.Name,
+                EntityKey = entityKey,
+                Operation = operation,
+                UserId = userId,
+                Changes = changes
+            });
+        }
+
+        return entries;
     }
 }

@@ -21,6 +21,9 @@ public static class DbContextOptionsBuilderExtensions
         IAuditStore store,
         Action<AuditTrailOptions>? configure = null)
     {
-        throw new NotImplementedException();
+        var options = new AuditTrailOptions();
+        configure?.Invoke(options);
+        builder.AddInterceptors(new AuditTrailInterceptor(options, userProvider, store));
+        return builder;
     }
 }
