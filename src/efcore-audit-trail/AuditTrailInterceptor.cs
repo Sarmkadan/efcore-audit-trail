@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace EfCoreAuditTrail;
 
@@ -61,34 +62,93 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
         int result,
         CancellationToken cancellationToken = default)
     {
-        if (_pending is { Count: > 0 })
+        try
         {
-            // Resolve generated keys for inserted entities
-            if (eventData.Context is not null)
+            var entries = ResolveEntries();
+            if (entries.Count > 0)
             {
-                foreach (var (entry, _) in _pending.Where(p => p.Entry.Operation == AuditOperation.Insert))
-                {
-                    var trackedEntity = eventData.Context.ChangeTracker.Entries()
-                        .FirstOrDefault(e => e.Entity.GetType().Name == entry.EntityType);
-                    if (trackedEntity is not null)
-                    {
-                        var keyProps = trackedEntity.Metadata.FindPrimaryKey()?.Properties;
-                        if (keyProps is { Count: > 0 })
-                        {
-                            var keyValue = string.Join(",",
-                                keyProps.Select(p => trackedEntity.CurrentValues[p]?.ToString() ?? ""));
-                            // AuditEntry has init-only EntityKey, so we store the resolved key during capture
-                        }
-                    }
-                }
+                await _store.SaveAsync(entries, cancellationToken);
             }
-
-            await _store.SaveAsync(_pending.Select(p => p.Entry).ToList(), cancellationToken);
+        }
+        finally
+        {
             _pending = [];
         }
 
         return result;
     }
+
+    /// <inheritdoc />
+    public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
+    {
+        try
+        {
+            var entries = ResolveEntries();
+            if (entries.Count > 0)
+            {
+                _store.SaveAsync(entries).GetAwaiter().GetResult();
+            }
+        }
+        finally
+        {
+            _pending = [];
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc />
+    public override Task SaveChangesFailedAsync(
+        DbContextErrorEventData eventData,
+        CancellationToken cancellationToken = default)
+    {
+        _pending = [];
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public override void SaveChangesFailed(DbContextErrorEventData eventData)
+    {
+        _pending = [];
+    }
+
+    /// <summary>
+    /// Turns the captured entries into final audit entries. Keys of inserted entities are only known
+    /// after the save, so they are re-read from the tracked <see cref="EntityEntry"/>.
+    /// </summary>
+    private List<AuditEntry> ResolveEntries()
+    {
+        var entries = new List<AuditEntry>(_pending.Count);
+        foreach (var (entry, tracked) in _pending)
+        {
+            entries.Add(entry.Operation == AuditOperation.Insert && tracked is not null
+                ? WithResolvedKey(entry, tracked)
+                : entry);
+        }
+
+        return entries;
+    }
+
+    private static AuditEntry WithResolvedKey(AuditEntry entry, EntityEntry tracked)
+    {
+        var keyProps = tracked.Metadata.FindPrimaryKey()?.Properties;
+        if (keyProps is not { Count: > 0 })
+            return entry;
+
+        return new AuditEntry
+        {
+            Id = entry.Id,
+            EntityType = entry.EntityType,
+            EntityKey = BuildKey(tracked, keyProps),
+            Operation = entry.Operation,
+            UserId = entry.UserId,
+            TimestampUtc = entry.TimestampUtc,
+            Changes = entry.Changes
+        };
+    }
+
+    private static string BuildKey(EntityEntry entry, IReadOnlyList<IProperty> keyProps) =>
+        string.Join("|", keyProps.Select(p => entry.Property(p.Name).CurrentValue?.ToString() ?? ""));
 
     /// <summary>
     /// Builds audit entries for all tracked entities in Added, Modified or Deleted state.
@@ -149,8 +209,7 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
             if (keyProps is not { Count: > 0 })
                 continue;
 
-            var entityKey = string.Join("|",
-                keyProps.Select(p => entityEntry.Property(p.Name).CurrentValue?.ToString() ?? ""));
+            var entityKey = BuildKey(entityEntry, keyProps);
 
             var audit = new AuditEntry
             {
