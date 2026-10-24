@@ -121,21 +121,25 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
                         case EntityState.Deleted:
                             changes[prop.Metadata.Name] = new PropertyChange(prop.OriginalValue, null);
                             break;
-                        case EntityState.Modified when prop.IsModified:
+                        case EntityState.Modified when prop.IsModified
+                            && !Equals(prop.OriginalValue, prop.CurrentValue):
                             changes[prop.Metadata.Name] = new PropertyChange(prop.OriginalValue, prop.CurrentValue);
                             break;
                     }
                 }
             }
 
+            // Entries without a primary key cannot be identified in the log, so they are not audited.
             var keyProps = entityEntry.Metadata.FindPrimaryKey()?.Properties;
-            var entityKey = keyProps is { Count: > 0 }
-                ? string.Join(",", keyProps.Select(p => entityEntry.CurrentValues[p]?.ToString() ?? ""))
-                : "";
+            if (keyProps is not { Count: > 0 })
+                continue;
+
+            var entityKey = string.Join("|",
+                keyProps.Select(p => entityEntry.Property(p.Name).CurrentValue?.ToString() ?? ""));
 
             entries.Add(new AuditEntry
             {
-                EntityType = entityType.Name,
+                EntityType = entityType.FullName ?? entityType.Name,
                 EntityKey = entityKey,
                 Operation = operation,
                 UserId = userId,

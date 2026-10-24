@@ -33,7 +33,7 @@ public class UseAuditTrailTests
         Assert.Single(store.Entries);
         var entry = store.Entries[0];
         Assert.Equal(AuditOperation.Insert, entry.Operation);
-        Assert.Equal("Order", entry.EntityType);
+        Assert.Equal(typeof(Order).FullName, entry.EntityType);
         Assert.Equal("u", entry.UserId);
     }
 

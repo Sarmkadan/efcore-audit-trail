@@ -8,3 +8,5 @@ obj/
 TestResults/
 *.nupkg
 .DS_Store
+BenchmarkDotNet.Artifacts/
+.aider*
