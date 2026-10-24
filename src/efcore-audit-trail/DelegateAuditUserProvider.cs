@@ -16,6 +16,8 @@ namespace EfCoreAuditTrail;
 /// await SaveChangesAsync(); // audited as "alice"
 /// </code>
 /// </example>
+/// <param name="resolver">Delegate invoked on every <see cref="GetCurrentUserId"/> call. Must not be <c>null</c>.</param>
+/// <exception cref="ArgumentNullException"><paramref name="resolver"/> is <c>null</c>.</exception>
 public sealed class DelegateAuditUserProvider(Func<string?> resolver) : IAuditUserProvider
 {
     private readonly Func<string?> _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
@@ -26,6 +28,7 @@ public sealed class DelegateAuditUserProvider(Func<string?> resolver) : IAuditUs
     /// </summary>
     /// <param name="current">The <see cref="AsyncLocal{T}"/> holding the current user id.</param>
     /// <returns>A provider that returns <c>current.Value</c>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="current"/> is <c>null</c>.</exception>
     public static DelegateAuditUserProvider FromAsyncLocal(AsyncLocal<string?> current)
     {
         ArgumentNullException.ThrowIfNull(current);

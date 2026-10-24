@@ -28,6 +28,7 @@ public sealed class JsonLinesAuditStore : IAuditStore
     /// Creates a store that appends audit entries to the file at <paramref name="filePath"/>.
     /// </summary>
     /// <param name="filePath">Path of the JSON Lines file. Missing directories are created on first write.</param>
+    /// <exception cref="ArgumentException"><paramref name="filePath"/> is <c>null</c>, empty or whitespace.</exception>
     public JsonLinesAuditStore(string filePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
@@ -40,11 +41,27 @@ public sealed class JsonLinesAuditStore : IAuditStore
     /// </summary>
     public string FilePath { get; }
 
-    /// <inheritdoc />
-    public async Task SaveAsync(IReadOnlyList<AuditEntry> entries, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Appends each entry as one JSON line. An empty batch is a no-op: the file is not created or touched.
+    /// </summary>
+    /// <param name="entries">Entries to persist. An empty list is a no-op.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that completes when the lines have been written.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="entries"/> is <c>null</c>.</exception>
+    public Task SaveAsync(IReadOnlyList<AuditEntry> entries, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entries);
 
+        if (entries.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        return AppendLinesAsync(entries, cancellationToken);
+    }
+
+    private async Task AppendLinesAsync(IReadOnlyList<AuditEntry> entries, CancellationToken cancellationToken)
+    {
         var lines = new byte[entries.Count][];
         for (var i = 0; i < entries.Count; i++)
         {

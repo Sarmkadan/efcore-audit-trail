@@ -31,16 +31,33 @@ public sealed class DbContextAuditStore<TContext> : IAuditStore where TContext :
     /// Creates a new store.
     /// </summary>
     /// <param name="factory">Factory that creates <typeparamref name="TContext"/> instances for audit writes.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="factory"/> is <c>null</c>.</exception>
     public DbContextAuditStore(IDbContextFactory<TContext> factory)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
     }
 
-    /// <inheritdoc />
-    public async Task SaveAsync(IReadOnlyList<AuditEntry> entries, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Writes the batch as <see cref="AuditLogRecord"/> rows. An empty batch is a no-op: no context is created.
+    /// </summary>
+    /// <param name="entries">Entries to persist. An empty list is a no-op.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that completes when the rows have been saved.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="entries"/> is <c>null</c>.</exception>
+    public Task SaveAsync(IReadOnlyList<AuditEntry> entries, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entries);
 
+        if (entries.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        return WriteRecordsAsync(entries, cancellationToken);
+    }
+
+    private async Task WriteRecordsAsync(IReadOnlyList<AuditEntry> entries, CancellationToken cancellationToken)
+    {
         var records = entries.Select(AuditLogRecord.FromEntry).ToList();
 
         await using var context = await _factory.CreateDbContextAsync(cancellationToken);

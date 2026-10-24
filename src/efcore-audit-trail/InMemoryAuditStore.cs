@@ -35,9 +35,23 @@ public sealed class InMemoryAuditStore : IAuditStore
         }
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Appends the batch to <see cref="Entries"/>. An empty batch is a no-op.
+    /// </summary>
+    /// <param name="entries">Entries to persist. An empty list returns without changing the store.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A completed task.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="entries"/> is <c>null</c>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> is canceled.</exception>
     public Task SaveAsync(IReadOnlyList<AuditEntry> entries, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(entries);
+
+        if (entries.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
 
         lock (_lock)
