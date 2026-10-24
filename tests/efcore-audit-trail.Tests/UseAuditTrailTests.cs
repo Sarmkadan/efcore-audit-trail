@@ -39,7 +39,7 @@ public class UseAuditTrailTests
             .Options;
 
         await using var ctx = new TestDbContext((DbContextOptions<TestDbContext>)options);
-        ctx.Orders.Add(new Order { Name = "Pizza", Total = 12.50m });
+        ctx.Orders.Add(new Order { Customer = "Pizza", Total = 12.50m });
         await ctx.SaveChangesAsync();
 
         Assert.Single(store.Entries);
@@ -62,13 +62,13 @@ public class UseAuditTrailTests
             .Options;
 
         await using var ctx = new TestDbContext((DbContextOptions<TestDbContext>)options);
-        ctx.Orders.Add(new Order { Name = "Burger", Total = 9.99m });
+        ctx.Orders.Add(new Order { Customer = "Burger", Total = 9.99m });
         await ctx.SaveChangesAsync();
 
         Assert.Single(store.Entries);
         var changes = store.Entries[0].Changes;
         Assert.DoesNotContain("Total", changes.Keys);
-        Assert.Contains("Name", changes.Keys);
+        Assert.Contains("Customer", changes.Keys);
     }
 
     [Fact]
@@ -81,7 +81,7 @@ public class UseAuditTrailTests
             .Options;
 
         await using var ctx = new TestDbContext((DbContextOptions<TestDbContext>)options);
-        ctx.Orders.Add(new Order { Name = "Salad", Total = 7.00m });
+        ctx.Orders.Add(new Order { Customer = "Salad", Total = 7.00m });
         await ctx.SaveChangesAsync();
 
         Assert.Single(store.Entries);

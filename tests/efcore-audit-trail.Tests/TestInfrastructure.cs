@@ -5,8 +5,9 @@ namespace EfCoreAuditTrail.Tests;
 public class Order
 {
     public int Id { get; set; }
-    public string Name { get; set; } = string.Empty;
+    public string Customer { get; set; } = string.Empty;
     public decimal Total { get; set; }
+    public string Status { get; set; } = string.Empty;
 }
 
 public class TestDbContext : DbContext
@@ -20,8 +21,12 @@ public class CollectingAuditStore : IAuditStore
 {
     public List<AuditEntry> Entries { get; } = new();
 
+    /// <summary>Number of times <see cref="SaveAsync"/> was invoked, regardless of batch size.</summary>
+    public int SaveCallCount { get; private set; }
+
     public Task SaveAsync(IReadOnlyList<AuditEntry> entries, CancellationToken cancellationToken = default)
     {
+        SaveCallCount++;
         Entries.AddRange(entries);
         return Task.CompletedTask;
     }
