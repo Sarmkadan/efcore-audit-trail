@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace EfCoreAuditTrail;
 
@@ -60,5 +62,87 @@ public static class DbContextOptionsBuilderExtensions
         // Explicit non-generic call: an extension call on `builder` here would resolve back to this overload.
         DbContextOptionsBuilderExtensions.UseAuditTrail((DbContextOptionsBuilder)builder, userProvider, store, configure);
         return builder;
+    }
+
+    /// <summary>
+    /// Adds the <see cref="AuditTrailInterceptor"/> resolved from <paramref name="serviceProvider"/>.
+    /// Intended for use inside an <c>AddDbContext</c> options callback so the interceptor is scoped per request.
+    /// </summary>
+    /// <param name="builder">Options builder.</param>
+    /// <param name="serviceProvider">Provider that supplies <see cref="AuditTrailInterceptor"/>, normally the scoped provider of the context.</param>
+    /// <returns>The same builder for chaining.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="builder"/> or <paramref name="serviceProvider"/> is <c>null</c>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="AuditTrailInterceptor"/> is not registered in <paramref name="serviceProvider"/>.
+    /// </exception>
+    public static DbContextOptionsBuilder UseAuditTrail(
+        this DbContextOptionsBuilder builder,
+        IServiceProvider serviceProvider)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(serviceProvider);
+
+        builder.AddInterceptors(serviceProvider.GetRequiredService<AuditTrailInterceptor>());
+        return builder;
+    }
+}
+
+/// <summary>
+/// Dependency injection registration helpers for the audit trail.
+/// </summary>
+public static class ServiceCollectionExtensions
+{
+    /// <summary>
+    /// Registers <see cref="AuditTrailOptions"/> (singleton) and <see cref="AuditTrailInterceptor"/> (scoped).
+    /// The caller must register <see cref="IAuditUserProvider"/> and <see cref="IAuditStore"/> separately.
+    /// </summary>
+    /// <param name="services">Service collection to add registrations to.</param>
+    /// <param name="configure">Optional callback that configures the <see cref="AuditTrailOptions"/> singleton.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="services"/> is <c>null</c>.</exception>
+    public static IServiceCollection AddAuditTrail(
+        this IServiceCollection services,
+        Action<AuditTrailOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddSingleton(_ =>
+        {
+            var options = new AuditTrailOptions();
+            configure?.Invoke(options);
+            return options;
+        });
+
+        services.AddScoped(sp => new AuditTrailInterceptor(
+            sp.GetRequiredService<AuditTrailOptions>(),
+            sp.GetRequiredService<IAuditUserProvider>(),
+            sp.GetRequiredService<IAuditStore>()));
+
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the audit trail together with its <see cref="IAuditUserProvider"/> and <see cref="IAuditStore"/>
+    /// implementations. Existing registrations for those service types are kept (<c>TryAddScoped</c>).
+    /// </summary>
+    /// <typeparam name="TUserProvider">Implementation of <see cref="IAuditUserProvider"/>.</typeparam>
+    /// <typeparam name="TStore">Implementation of <see cref="IAuditStore"/>.</typeparam>
+    /// <param name="services">Service collection to add registrations to.</param>
+    /// <param name="configure">Optional callback that configures the <see cref="AuditTrailOptions"/> singleton.</param>
+    /// <returns>The same service collection for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="services"/> is <c>null</c>.</exception>
+    public static IServiceCollection AddAuditTrail<TUserProvider, TStore>(
+        this IServiceCollection services,
+        Action<AuditTrailOptions>? configure = null)
+        where TUserProvider : class, IAuditUserProvider
+        where TStore : class, IAuditStore
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.TryAddScoped<IAuditUserProvider, TUserProvider>();
+        services.TryAddScoped<IAuditStore, TStore>();
+        return services.AddAuditTrail(configure);
     }
 }
