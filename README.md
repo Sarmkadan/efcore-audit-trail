@@ -147,6 +147,41 @@ new AuditEntry
 - `DelegateAuditUserProvider` resolves the user from a delegate, or from an `AsyncLocal<string?>` via `FromAsyncLocal`.
 - `NullAuditUserProvider.Instance` never resolves a user, so changes fall back to `AnonymousUserId`.
 
+## Configuration
+
+The optional `configure` callback of `UseAuditTrail` receives an `AuditTrailOptions` instance. Every property has a default, so the callback can be left out.
+
+| Property | Type | Default | Purpose |
+|---|---|---|---|
+| `TableName` | `string` | `AuditLog` | Table that `AuditLogRecord` maps to when the model is configured with `ApplyAuditLog`. Pass the same name to `ApplyAuditLog`. |
+| `StoreDiff` | `bool` | `true` | When `true`, each entry records the old and new values of the changed properties. When `false`, entries keep the operation, key, user and timestamp, but `Changes` is empty. |
+| `ExcludedProperties` | `ISet<string>` | empty | Property names that are never recorded. Matching is ordinal and case-sensitive: `PasswordHash` excludes `PasswordHash` but not `passwordhash`. |
+| `ExcludedEntityTypes` | `ISet<Type>` | empty | CLR types that are never audited. Matching uses the exact runtime type, so derived types are not excluded by their base type. Add `typeof(AuditLogRecord)` so audit writes are not audited themselves. |
+| `AnonymousUserId` | `string?` | `null` | User id used when `IAuditUserProvider.GetCurrentUserId()` returns `null`, for example `"system"`. If it is also `null`, the entry's `UserId` is `null`. |
+
+```csharp
+options.UseAuditTrail(
+    userProvider: sp.GetRequiredService<IAuditUserProvider>(),
+    store: sp.GetRequiredService<IAuditStore>(),
+    configure: o =>
+    {
+        o.TableName = "AuditLog";
+        o.StoreDiff = true;
+        o.ExcludedProperties.Add("PasswordHash");
+        o.ExcludedEntityTypes.Add(typeof(AuditLogRecord));
+        o.AnonymousUserId = "system";
+    });
+```
+
+## How it works
+
+- `AuditTrailInterceptor` captures the change tracker in `SavingChangesAsync` (the synchronous `SavingChanges` does the same), before anything is written. It keeps Added, Modified and Deleted entities, skipping excluded types and entities without a primary key.
+- The user is resolved once per save through `IAuditUserProvider`, falling back to `AnonymousUserId`. The per-property diff is built using `ExcludedProperties` and `StoreDiff`.
+- Inserted entities have no key until the database assigns one, so the interceptor holds on to their `EntityEntry`.
+- In `SavedChangesAsync`, after the save succeeds, generated keys are resolved from those entries and the whole batch is passed to `IAuditStore.SaveAsync` in a single call.
+- If the save fails, `SaveChangesFailedAsync` discards the captured batch, so a failed save produces no audit rows.
+- The captured state is cleared after every save, so one save's batch never leaks into the next.
+
 ## Installation
 
 ```
