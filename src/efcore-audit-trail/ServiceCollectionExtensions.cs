@@ -26,4 +26,25 @@ public static class DbContextOptionsBuilderExtensions
         builder.AddInterceptors(new AuditTrailInterceptor(options, userProvider, store));
         return builder;
     }
+
+    /// <summary>
+    /// Adds the <see cref="AuditTrailInterceptor"/> to the context, keeping the typed builder for chaining.
+    /// </summary>
+    /// <typeparam name="TContext">The <see cref="DbContext"/> type being configured.</typeparam>
+    /// <param name="builder">Typed options builder.</param>
+    /// <param name="userProvider">Resolves the current user.</param>
+    /// <param name="store">Destination for audit entries.</param>
+    /// <param name="configure">Optional configuration callback.</param>
+    /// <returns>The same typed builder for chaining.</returns>
+    public static DbContextOptionsBuilder<TContext> UseAuditTrail<TContext>(
+        this DbContextOptionsBuilder<TContext> builder,
+        IAuditUserProvider userProvider,
+        IAuditStore store,
+        Action<AuditTrailOptions>? configure = null)
+        where TContext : DbContext
+    {
+        // Explicit non-generic call: an extension call on `builder` here would resolve back to this overload.
+        DbContextOptionsBuilderExtensions.UseAuditTrail((DbContextOptionsBuilder)builder, userProvider, store, configure);
+        return builder;
+    }
 }

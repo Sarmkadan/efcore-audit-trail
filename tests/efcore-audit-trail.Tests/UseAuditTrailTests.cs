@@ -18,6 +18,18 @@ public class UseAuditTrailTests
     }
 
     [Fact]
+    public void UseAuditTrail_Generic_ReturnsSameTypedBuilder_ForFluentChaining()
+    {
+        var store = new CollectingAuditStore();
+        var builder = new DbContextOptionsBuilder<TestDbContext>()
+            .UseInMemoryDatabase("GenericFluentChaining");
+
+        DbContextOptionsBuilder<TestDbContext> returned = builder.UseAuditTrail(new FixedUserProvider("u"), store);
+
+        Assert.Same(builder, returned);
+    }
+
+    [Fact]
     public async Task UseAuditTrail_RegistersInterceptor_CapturesInsert()
     {
         var store = new CollectingAuditStore();
