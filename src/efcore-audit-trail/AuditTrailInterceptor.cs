@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace EfCoreAuditTrail;
@@ -27,7 +28,7 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
         _store = store ?? throw new ArgumentNullException(nameof(store));
     }
 
-    private IReadOnlyList<AuditEntry>? _pendingEntries;
+    private List<(AuditEntry Entry, EntityEntry? Tracked)> _pending = [];
 
     /// <inheritdoc />
     public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
@@ -35,12 +36,23 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
         InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
     {
+        Capture(eventData);
+        return ValueTask.FromResult(result);
+    }
+
+    /// <inheritdoc />
+    public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
+    {
+        Capture(eventData);
+        return result;
+    }
+
+    private void Capture(DbContextEventData eventData)
+    {
         if (eventData.Context is not null)
         {
-            _pendingEntries = CaptureChanges(eventData.Context);
+            _pending = CaptureChanges(eventData.Context);
         }
-
-        return new ValueTask<InterceptionResult<int>>(result);
     }
 
     /// <inheritdoc />
@@ -49,12 +61,12 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
         int result,
         CancellationToken cancellationToken = default)
     {
-        if (_pendingEntries is { Count: > 0 })
+        if (_pending is { Count: > 0 })
         {
             // Resolve generated keys for inserted entities
             if (eventData.Context is not null)
             {
-                foreach (var entry in _pendingEntries.Where(e => e.Operation == AuditOperation.Insert))
+                foreach (var (entry, _) in _pending.Where(p => p.Entry.Operation == AuditOperation.Insert))
                 {
                     var trackedEntity = eventData.Context.ChangeTracker.Entries()
                         .FirstOrDefault(e => e.Entity.GetType().Name == entry.EntityType);
@@ -71,8 +83,8 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
                 }
             }
 
-            await _store.SaveAsync(_pendingEntries, cancellationToken);
-            _pendingEntries = null;
+            await _store.SaveAsync(_pending.Select(p => p.Entry).ToList(), cancellationToken);
+            _pending = [];
         }
 
         return result;
@@ -82,10 +94,13 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
     /// Builds audit entries for all tracked entities in Added, Modified or Deleted state.
     /// </summary>
     /// <param name="context">The context being saved.</param>
-    /// <returns>Entries for auditable changes; empty if nothing is auditable.</returns>
-    internal IReadOnlyList<AuditEntry> CaptureChanges(DbContext context)
+    /// <returns>
+    /// Entries for auditable changes, each paired with its tracked <see cref="EntityEntry"/> for Added
+    /// entities (so generated keys can be resolved after save); empty if nothing is auditable.
+    /// </returns>
+    internal List<(AuditEntry Entry, EntityEntry? Tracked)> CaptureChanges(DbContext context)
     {
-        var entries = new List<AuditEntry>();
+        var entries = new List<(AuditEntry Entry, EntityEntry? Tracked)>();
         var userId = _userProvider.GetCurrentUserId() ?? _options.AnonymousUserId;
 
         foreach (var entityEntry in context.ChangeTracker.Entries())
@@ -137,14 +152,15 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
             var entityKey = string.Join("|",
                 keyProps.Select(p => entityEntry.Property(p.Name).CurrentValue?.ToString() ?? ""));
 
-            entries.Add(new AuditEntry
+            var audit = new AuditEntry
             {
                 EntityType = entityType.FullName ?? entityType.Name,
                 EntityKey = entityKey,
                 Operation = operation,
                 UserId = userId,
                 Changes = changes
-            });
+            };
+            entries.Add((audit, operation == AuditOperation.Insert ? entityEntry : null));
         }
 
         return entries;
