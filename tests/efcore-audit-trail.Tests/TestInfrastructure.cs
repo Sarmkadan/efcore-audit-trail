@@ -10,11 +10,20 @@ public class Order
     public string Status { get; set; } = string.Empty;
 }
 
+public class User
+{
+    public int Id { get; set; }
+    public string Email { get; set; } = string.Empty;
+    public string PasswordHash { get; set; } = string.Empty;
+}
+
 public class TestDbContext : DbContext
 {
     public TestDbContext(DbContextOptions<TestDbContext> options) : base(options) { }
 
     public DbSet<Order> Orders => Set<Order>();
+
+    public DbSet<User> Users => Set<User>();
 }
 
 public class CollectingAuditStore : IAuditStore
