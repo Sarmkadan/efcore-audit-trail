@@ -20,6 +20,9 @@ public static class DbContextOptionsBuilderExtensions
     /// <exception cref="ArgumentNullException">
     /// <paramref name="builder"/>, <paramref name="userProvider"/> or <paramref name="store"/> is <c>null</c>.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The options produced by <paramref name="configure"/> are invalid. See <see cref="AuditTrailOptionsValidator.Validate"/>.
+    /// </exception>
     public static DbContextOptionsBuilder UseAuditTrail(
         this DbContextOptionsBuilder builder,
         IAuditUserProvider userProvider,
@@ -32,6 +35,7 @@ public static class DbContextOptionsBuilderExtensions
 
         var options = new AuditTrailOptions();
         configure?.Invoke(options);
+        AuditTrailOptionsValidator.Validate(options);
         builder.AddInterceptors(new AuditTrailInterceptor(options, userProvider, store));
         return builder;
     }
