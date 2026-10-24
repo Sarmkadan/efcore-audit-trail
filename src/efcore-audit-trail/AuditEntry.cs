@@ -26,6 +26,13 @@ public sealed class AuditEntry
     /// <summary>Per-property old/new values. Only changed properties are included for updates.</summary>
     public IReadOnlyDictionary<string, PropertyChange> Changes { get; init; } =
         new Dictionary<string, PropertyChange>();
+
+    /// <summary>
+    /// Returns a single human-readable log line describing this entry, as produced by
+    /// <see cref="AuditEntryFormatter.Format"/>.
+    /// </summary>
+    /// <returns>The formatted audit line.</returns>
+    public override string ToString() => AuditEntryFormatter.Format(this);
 }
 
 /// <summary>
