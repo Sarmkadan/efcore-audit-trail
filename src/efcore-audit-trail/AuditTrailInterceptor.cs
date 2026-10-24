@@ -22,6 +22,9 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
     /// <param name="options">Audit configuration.</param>
     /// <param name="userProvider">Resolves the current user.</param>
     /// <param name="store">Destination for audit entries.</param>
+    /// <exception cref="ArgumentNullException">
+    /// Any of <paramref name="options"/>, <paramref name="userProvider"/> or <paramref name="store"/> is <c>null</c>.
+    /// </exception>
     public AuditTrailInterceptor(AuditTrailOptions options, IAuditUserProvider userProvider, IAuditStore store)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
@@ -32,36 +35,46 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
     private List<(AuditEntry Entry, EntityEntry? Tracked)> _pending = [];
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="eventData"/> is <c>null</c>.</exception>
     public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
         DbContextEventData eventData,
         InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(eventData);
         Capture(eventData);
         return ValueTask.FromResult(result);
     }
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="eventData"/> is <c>null</c>.</exception>
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
     {
+        ArgumentNullException.ThrowIfNull(eventData);
         Capture(eventData);
         return result;
     }
 
     private void Capture(DbContextEventData eventData)
     {
-        if (eventData.Context is not null)
-        {
-            _pending = CaptureChanges(eventData.Context);
-        }
+        // A null context means there is nothing to audit for this save.
+        _pending = eventData.Context is null ? [] : CaptureChanges(eventData.Context);
     }
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="eventData"/> is <c>null</c>.</exception>
     public override async ValueTask<int> SavedChangesAsync(
         SaveChangesCompletedEventData eventData,
         int result,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(eventData);
+        if (eventData.Context is null)
+        {
+            _pending = [];
+            return result;
+        }
+
         try
         {
             var entries = ResolveEntries();
@@ -79,8 +92,16 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
     }
 
     /// <inheritdoc />
+    /// <exception cref="ArgumentNullException"><paramref name="eventData"/> is <c>null</c>.</exception>
     public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
     {
+        ArgumentNullException.ThrowIfNull(eventData);
+        if (eventData.Context is null)
+        {
+            _pending = [];
+            return result;
+        }
+
         try
         {
             var entries = ResolveEntries();
@@ -154,8 +175,11 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
     /// Entries for auditable changes, each paired with its tracked <see cref="EntityEntry"/> for Added
     /// entities (so generated keys can be resolved after save); empty if nothing is auditable.
     /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
     internal List<(AuditEntry Entry, EntityEntry? Tracked)> CaptureChanges(DbContext context)
     {
+        ArgumentNullException.ThrowIfNull(context);
+
         var entries = new List<(AuditEntry Entry, EntityEntry? Tracked)>();
         var userId = _userProvider.GetCurrentUserId() ?? _options.AnonymousUserId;
 
