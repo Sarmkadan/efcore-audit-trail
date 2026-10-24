@@ -176,29 +176,7 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
                 _ => throw new InvalidOperationException()
             };
 
-            var changes = new Dictionary<string, PropertyChange>();
-            if (_options.StoreDiff)
-            {
-                foreach (var prop in entityEntry.Properties)
-                {
-                    if (_options.ExcludedProperties.Contains(prop.Metadata.Name))
-                        continue;
-
-                    switch (entityEntry.State)
-                    {
-                        case EntityState.Added:
-                            changes[prop.Metadata.Name] = new PropertyChange(null, prop.CurrentValue);
-                            break;
-                        case EntityState.Deleted:
-                            changes[prop.Metadata.Name] = new PropertyChange(prop.OriginalValue, null);
-                            break;
-                        case EntityState.Modified when prop.IsModified
-                            && !Equals(prop.OriginalValue, prop.CurrentValue):
-                            changes[prop.Metadata.Name] = new PropertyChange(prop.OriginalValue, prop.CurrentValue);
-                            break;
-                    }
-                }
-            }
+            var changes = PropertyDiffBuilder.Build(entityEntry, operation, _options);
 
             // Entries without a primary key cannot be identified in the log, so they are not audited.
             if (entityEntry.Metadata.FindPrimaryKey() is null)
