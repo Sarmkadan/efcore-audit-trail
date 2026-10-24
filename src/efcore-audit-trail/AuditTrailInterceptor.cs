@@ -131,24 +131,20 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
 
     private static AuditEntry WithResolvedKey(AuditEntry entry, EntityEntry tracked)
     {
-        var keyProps = tracked.Metadata.FindPrimaryKey()?.Properties;
-        if (keyProps is not { Count: > 0 })
+        if (tracked.Metadata.FindPrimaryKey() is null)
             return entry;
 
         return new AuditEntry
         {
             Id = entry.Id,
             EntityType = entry.EntityType,
-            EntityKey = BuildKey(tracked, keyProps),
+            EntityKey = EntityKeySerializer.Serialize(tracked),
             Operation = entry.Operation,
             UserId = entry.UserId,
             TimestampUtc = entry.TimestampUtc,
             Changes = entry.Changes
         };
     }
-
-    private static string BuildKey(EntityEntry entry, IReadOnlyList<IProperty> keyProps) =>
-        string.Join("|", keyProps.Select(p => entry.Property(p.Name).CurrentValue?.ToString() ?? ""));
 
     /// <summary>
     /// Builds audit entries for all tracked entities in Added, Modified or Deleted state.
@@ -205,16 +201,13 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
             }
 
             // Entries without a primary key cannot be identified in the log, so they are not audited.
-            var keyProps = entityEntry.Metadata.FindPrimaryKey()?.Properties;
-            if (keyProps is not { Count: > 0 })
+            if (entityEntry.Metadata.FindPrimaryKey() is null)
                 continue;
-
-            var entityKey = BuildKey(entityEntry, keyProps);
 
             var audit = new AuditEntry
             {
                 EntityType = entityType.FullName ?? entityType.Name,
-                EntityKey = entityKey,
+                EntityKey = EntityKeySerializer.Serialize(entityEntry),
                 Operation = operation,
                 UserId = userId,
                 Changes = changes
