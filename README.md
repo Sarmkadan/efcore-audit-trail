@@ -13,8 +13,25 @@ Automatic audit logging for all EF Core entity changes with user tracking and di
 
 ## Quick start
 
+The example below is a complete ASP.NET Core setup. It uses a custom user provider and a custom store; built-in alternatives are listed at the end of this section.
+
+### 1. Register the audit trail
+
+`UseAuditTrail` takes the user provider and the store. The optional callback configures `AuditTrailOptions`.
+
 ```csharp
-services.AddDbContext<AppDbContext>((sp, options) =>
+using EfCoreAuditTrail;
+using Microsoft.EntityFrameworkCore;
+using Shop;
+
+var builder = WebApplication.CreateBuilder(args);
+var connectionString = builder.Configuration.GetConnectionString("Default")!;
+
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton<IAuditUserProvider, HttpContextUserProvider>();
+builder.Services.AddSingleton<IAuditStore, LoggingAuditStore>();
+
+builder.Services.AddDbContext<AppDbContext>((sp, options) =>
 {
     options.UseSqlServer(connectionString)
            .UseAuditTrail(
@@ -23,20 +40,112 @@ services.AddDbContext<AppDbContext>((sp, options) =>
                configure: o =>
                {
                    o.ExcludedProperties.Add("PasswordHash");
-                   o.ExcludedEntityTypes.Add(typeof(AuditEntry));
+                   o.AnonymousUserId = "system";
                });
 });
 ```
 
-Implement `IAuditUserProvider` for your auth stack:
+### 2. Your context and entities
+
+No audit-specific changes are needed on your entities.
 
 ```csharp
+using Microsoft.EntityFrameworkCore;
+
+namespace Shop;
+
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+{
+    public DbSet<Order> Orders => Set<Order>();
+}
+
+public sealed class Order
+{
+    public int Id { get; set; }
+    public string Status { get; set; } = "New";
+}
+```
+
+### 3. Implement `IAuditUserProvider`
+
+```csharp
+using System.Security.Claims;
+using EfCoreAuditTrail;
+using Microsoft.AspNetCore.Http;
+
 public sealed class HttpContextUserProvider(IHttpContextAccessor accessor) : IAuditUserProvider
 {
     public string? GetCurrentUserId() =>
         accessor.HttpContext?.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
 }
 ```
+
+### 4. Implement `IAuditStore`
+
+The store receives each batch after `SaveChanges` succeeds, so failed saves are not written.
+
+```csharp
+using EfCoreAuditTrail;
+using Microsoft.Extensions.Logging;
+
+public sealed class LoggingAuditStore(ILogger<LoggingAuditStore> logger) : IAuditStore
+{
+    public Task SaveAsync(IReadOnlyList<AuditEntry> entries, CancellationToken cancellationToken = default)
+    {
+        foreach (var entry in entries)
+        {
+            logger.LogInformation("Audit {Operation} {EntityType}#{EntityKey} by {UserId} at {TimestampUtc:O}",
+                entry.Operation, entry.EntityType, entry.EntityKey, entry.UserId ?? "<anonymous>", entry.TimestampUtc);
+            foreach (var (property, change) in entry.Changes)
+                logger.LogInformation("  {Property}: {OldValue} -> {NewValue}", property, change.OldValue, change.NewValue);
+        }
+
+        return Task.CompletedTask;
+    }
+}
+```
+
+### 5. What gets recorded
+
+Saving a changed order:
+
+```csharp
+var order = await db.Orders.FindAsync(42);
+order!.Status = "Paid";
+await db.SaveChangesAsync();
+```
+
+The interceptor produces one `AuditEntry` for this update. `Id` and `TimestampUtc` are filled in automatically, and `Changes` contains only the properties that changed:
+
+```csharp
+new AuditEntry
+{
+    EntityType = "Shop.Order",
+    EntityKey = "42",
+    Operation = AuditOperation.Update,
+    UserId = "user-7",
+    Changes = new Dictionary<string, PropertyChange>
+    {
+        ["Status"] = new PropertyChange("New", "Paid"),
+    },
+};
+```
+
+`entry.ToString()` renders it as one line:
+
+```
+2026-10-24T10:15:00Z Update Shop.Order#42 by user-7: Status 'New' -> 'Paid'
+```
+
+### Built-in stores and providers
+
+- `InMemoryAuditStore` keeps entries in memory (`Entries`, `Clear()`). It is meant for tests and demos.
+- `JsonLinesAuditStore(filePath)` appends one JSON object per line to a file.
+- `DbContextAuditStore<TContext>` writes `AuditLogRecord` rows through an `IDbContextFactory<TContext>`. Call `modelBuilder.ApplyAuditLog()` in `OnModelCreating`, and add `typeof(AuditLogRecord)` to `ExcludedEntityTypes` so the audit writes are not audited themselves.
+- `CompositeAuditStore` sends each batch to several stores, one after another.
+- `StaticAuditUserProvider(userId)` always returns the same user id, for example for background jobs.
+- `DelegateAuditUserProvider` resolves the user from a delegate, or from an `AsyncLocal<string?>` via `FromAsyncLocal`.
+- `NullAuditUserProvider.Instance` never resolves a user, so changes fall back to `AnonymousUserId`.
 
 ## Installation
 
@@ -48,7 +157,7 @@ Requires .NET 8 and EF Core 8.
 
 ## Status
 
-Early scaffold. Public API is defined; interceptor logic is not implemented yet.
+Version 0.1.0, pre-release. The interceptor, the options, and the built-in stores and providers listed above are implemented. The API may still change before 1.0.
 
 ## License
 
