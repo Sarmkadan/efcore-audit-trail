@@ -184,8 +184,25 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
             Operation = entry.Operation,
             UserId = entry.UserId,
             TimestampUtc = entry.TimestampUtc,
-            Changes = entry.Changes
+            Changes = ResolveInsertChanges(entry.Changes, tracked)
         };
+    }
+
+    /// <summary>
+    /// Replaces the captured insert values with the values present after the save, so database-generated
+    /// keys, defaults, computed columns and row versions are recorded instead of EF's temporary values.
+    /// </summary>
+    private static IReadOnlyDictionary<string, PropertyChange> ResolveInsertChanges(
+        IReadOnlyDictionary<string, PropertyChange> captured,
+        EntityEntry tracked)
+    {
+        var resolved = new Dictionary<string, PropertyChange>(captured.Count, StringComparer.Ordinal);
+        foreach (var (name, change) in captured)
+        {
+            resolved[name] = new PropertyChange(change.OldValue, tracked.Property(name).CurrentValue);
+        }
+
+        return resolved;
     }
 
     /// <summary>
