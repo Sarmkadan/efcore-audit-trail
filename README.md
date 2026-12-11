@@ -141,7 +141,7 @@ new AuditEntry
 
 - `InMemoryAuditStore` keeps entries in memory (`Entries`, `Clear()`). It is meant for tests and demos.
 - `JsonLinesAuditStore(filePath)` appends one JSON object per line to a file.
-- `DbContextAuditStore<TContext>` writes `AuditLogRecord` rows through an `IDbContextFactory<TContext>`. Call `modelBuilder.ApplyAuditLog()` in `OnModelCreating`, and add `typeof(AuditLogRecord)` to `ExcludedEntityTypes` so the audit writes are not audited themselves.
+- `DbContextAuditStore<TContext>` writes `AuditLogRecord` rows through an `IDbContextFactory<TContext>`. Call `modelBuilder.ApplyAuditLog()` in `OnModelCreating`. `AuditLogRecord` is excluded from auditing automatically, so the audit writes are not audited themselves.
 - `CompositeAuditStore` sends each batch to several stores, one after another.
 - `StaticAuditUserProvider(userId)` always returns the same user id, for example for background jobs.
 - `DelegateAuditUserProvider` resolves the user from a delegate, or from an `AsyncLocal<string?>` via `FromAsyncLocal`.
@@ -156,7 +156,7 @@ The optional `configure` callback of `UseAuditTrail` receives an `AuditTrailOpti
 | `TableName` | `string` | `AuditLog` | Table that `AuditLogRecord` maps to when the model is configured with `ApplyAuditLog`. Pass the same name to `ApplyAuditLog`. |
 | `StoreDiff` | `bool` | `true` | When `true`, each entry records the old and new values of the changed properties. When `false`, entries keep the operation, key, user and timestamp, but `Changes` is empty. |
 | `ExcludedProperties` | `ISet<string>` | empty | Property names that are never recorded. Matching is ordinal and case-sensitive: `PasswordHash` excludes `PasswordHash` but not `passwordhash`. |
-| `ExcludedEntityTypes` | `ISet<Type>` | empty | CLR types that are never audited. Matching uses the exact runtime type, so derived types are not excluded by their base type. Add `typeof(AuditLogRecord)` so audit writes are not audited themselves. |
+| `ExcludedEntityTypes` | `ISet<Type>` | empty | CLR types that are never audited. Matching uses the mapped CLR type, so proxies match their base type, and derived types are not excluded by their base type. `AuditLogRecord` is always excluded, so it does not need to be listed. |
 | `AnonymousUserId` | `string?` | `null` | User id used when `IAuditUserProvider.GetCurrentUserId()` returns `null`, for example `"system"`. If it is also `null`, the entry's `UserId` is `null`. |
 
 ```csharp
@@ -168,7 +168,6 @@ options.UseAuditTrail(
         o.TableName = "AuditLog";
         o.StoreDiff = true;
         o.ExcludedProperties.Add("PasswordHash");
-        o.ExcludedEntityTypes.Add(typeof(AuditLogRecord));
         o.AnonymousUserId = "system";
     });
 ```

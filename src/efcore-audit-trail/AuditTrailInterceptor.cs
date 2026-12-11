@@ -209,8 +209,14 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
             if (entityEntry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
                 continue;
 
-            var entityType = entityEntry.Entity.GetType();
-            if (_options.ExcludedEntityTypes.Contains(entityType))
+            // Audit records are never audited, whatever the options say; otherwise every audit write
+            // would produce another audit row.
+            var clrType = entityEntry.Metadata.ClrType;
+            if (clrType == typeof(AuditLogRecord))
+                continue;
+
+            // Metadata.ClrType is the mapped type, so change-tracking and lazy-loading proxies match their base type.
+            if (_options.ExcludedEntityTypes.Contains(clrType))
                 continue;
 
             var operation = entityEntry.State switch
@@ -229,7 +235,8 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
 
             var audit = new AuditEntry
             {
-                EntityType = entityType.FullName ?? entityType.Name,
+                // The EF model name: the CLR full name for regular types, a distinct name for shared-type entities.
+                EntityType = entityEntry.Metadata.Name,
                 EntityKey = EntityKeySerializer.Serialize(entityEntry),
                 Operation = operation,
                 UserId = userId,
