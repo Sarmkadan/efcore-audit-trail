@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -12,6 +14,7 @@ namespace EfCoreAuditTrail;
 /// enums written as strings. <see cref="PropertyChange"/> values are <c>object?</c>; they are written as JSON
 /// (numbers, strings, booleans, objects), not as their CLR types, so a value read back will not keep its original type.
 /// Concurrent <see cref="SaveAsync"/> calls are serialized so that lines from different batches never interleave.
+/// Instances whose paths resolve to the same full path share one lock within the process.
 /// </remarks>
 public sealed class JsonLinesAuditStore : IAuditStore
 {
@@ -22,7 +25,11 @@ public sealed class JsonLinesAuditStore : IAuditStore
 
     private static readonly byte[] NewLine = [(byte)'\n'];
 
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase
+        : StringComparer.Ordinal;
+
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> WriteLocks = new(PathComparer);
 
     /// <summary>
     /// Creates a store that appends audit entries to the file at <paramref name="filePath"/>.
@@ -62,21 +69,22 @@ public sealed class JsonLinesAuditStore : IAuditStore
 
     private async Task AppendLinesAsync(IReadOnlyList<AuditEntry> entries, CancellationToken cancellationToken)
     {
-        var lines = new byte[entries.Count][];
-        for (var i = 0; i < entries.Count; i++)
-        {
-            lines[i] = JsonSerializer.SerializeToUtf8Bytes(entries[i], SerializerOptions);
-        }
+        cancellationToken.ThrowIfCancellationRequested();
 
-        var directory = Path.GetDirectoryName(Path.GetFullPath(FilePath));
+        var batch = SerializeLines(entries);
+
+        var fullPath = Path.GetFullPath(FilePath);
+        var directory = Path.GetDirectoryName(fullPath);
         if (!string.IsNullOrEmpty(directory))
         {
             Directory.CreateDirectory(directory);
         }
 
-        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var writeLock = WriteLocks.GetOrAdd(fullPath, static _ => new SemaphoreSlim(1, 1));
+        await writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // The whole batch goes out in one write that is not cancellable, so the file never ends in a partial line.
             await using var stream = new FileStream(
                 FilePath,
                 FileMode.Append,
@@ -85,15 +93,28 @@ public sealed class JsonLinesAuditStore : IAuditStore
                 4096,
                 useAsync: true);
 
-            foreach (var line in lines)
-            {
-                await stream.WriteAsync(line, cancellationToken).ConfigureAwait(false);
-                await stream.WriteAsync(NewLine, cancellationToken).ConfigureAwait(false);
-            }
+            await stream.WriteAsync(batch.WrittenMemory, CancellationToken.None).ConfigureAwait(false);
+            await stream.FlushAsync(CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
-            _writeLock.Release();
+            writeLock.Release();
         }
+    }
+
+    private static ArrayBufferWriter<byte> SerializeLines(IReadOnlyList<AuditEntry> entries)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        foreach (var entry in entries)
+        {
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                JsonSerializer.Serialize(writer, entry, SerializerOptions);
+            }
+
+            buffer.Write(NewLine);
+        }
+
+        return buffer;
     }
 }
