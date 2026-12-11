@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace EfCoreAuditTrail;
 
@@ -30,24 +31,60 @@ internal static class PropertyDiffBuilder
         foreach (var prop in entry.Properties)
         {
             var name = prop.Metadata.Name;
-            if (options.ExcludedProperties.Contains(name))
-                continue;
+            if (!options.ExcludedProperties.Contains(name))
+                Record(prop, name, operation, changes);
+        }
 
-            switch (operation)
-            {
-                case AuditOperation.Insert:
-                    changes[name] = new PropertyChange(null, prop.CurrentValue);
-                    break;
-                case AuditOperation.Delete:
-                    changes[name] = new PropertyChange(prop.OriginalValue, null);
-                    break;
-                case AuditOperation.Update when prop.IsModified
-                    && !Equals(prop.OriginalValue, prop.CurrentValue):
-                    changes[name] = new PropertyChange(prop.OriginalValue, prop.CurrentValue);
-                    break;
-            }
+        foreach (var complex in entry.ComplexProperties)
+        {
+            AddComplex(complex, complex.Metadata.Name, operation, options, changes);
         }
 
         return changes;
+    }
+
+    // Walks a complex property and records its scalar members under dotted names (e.g. "Address.City").
+    private static void AddComplex(
+        ComplexPropertyEntry complex,
+        string path,
+        AuditOperation operation,
+        AuditTrailOptions options,
+        Dictionary<string, PropertyChange> changes)
+    {
+        foreach (var prop in complex.Properties)
+        {
+            var dottedName = $"{path}.{prop.Metadata.Name}";
+            if (!options.ExcludedProperties.Contains(prop.Metadata.Name)
+                && !options.ExcludedProperties.Contains(dottedName))
+            {
+                Record(prop, dottedName, operation, changes);
+            }
+        }
+
+        foreach (var nested in complex.ComplexProperties)
+        {
+            AddComplex(nested, $"{path}.{nested.Metadata.Name}", operation, options, changes);
+        }
+    }
+
+    private static void Record(
+        PropertyEntry prop,
+        string name,
+        AuditOperation operation,
+        Dictionary<string, PropertyChange> changes)
+    {
+        switch (operation)
+        {
+            case AuditOperation.Insert:
+                changes[name] = new PropertyChange(null, prop.CurrentValue);
+                break;
+            case AuditOperation.Delete:
+                changes[name] = new PropertyChange(prop.OriginalValue, null);
+                break;
+            case AuditOperation.Update when prop.IsModified
+                && !prop.Metadata.GetValueComparer().Equals(prop.OriginalValue, prop.CurrentValue):
+                changes[name] = new PropertyChange(prop.OriginalValue, prop.CurrentValue);
+                break;
+        }
     }
 }

@@ -199,10 +199,26 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
         var resolved = new Dictionary<string, PropertyChange>(captured.Count, StringComparer.Ordinal);
         foreach (var (name, change) in captured)
         {
-            resolved[name] = new PropertyChange(change.OldValue, tracked.Property(name).CurrentValue);
+            resolved[name] = new PropertyChange(change.OldValue, ReadCurrentValue(tracked, name));
         }
 
         return resolved;
+    }
+
+    // Complex members are captured under dotted paths ("Address.City"), which EntityEntry.Property cannot resolve.
+    private static object? ReadCurrentValue(EntityEntry tracked, string name)
+    {
+        var segments = name.Split('.');
+        if (segments.Length == 1)
+            return tracked.Property(name).CurrentValue;
+
+        var complex = tracked.ComplexProperty(segments[0]);
+        for (var i = 1; i < segments.Length - 1; i++)
+        {
+            complex = complex.ComplexProperty(segments[i]);
+        }
+
+        return complex.Property(segments[^1]).CurrentValue;
     }
 
     /// <summary>
