@@ -131,6 +131,8 @@ new AuditEntry
 };
 ```
 
+`EntityKey` holds the primary-key value. For a single-column key it is the value itself (`42`, a GUID in `D` format, a `DateTime` in `O` format, a `byte[]` as lowercase hex). For a composite key the parts are joined with `|`, and inside each part `\` is written as `\\` and `|` as `\|`. For example, `HasKey(x => new { x.OrderNo, x.Sku })` with `("a|b", "c")` gives `a\|b|c`, and `("a", "b|c")` gives `a|b\|c`, so the two rows get different keys.
+
 `entry.ToString()` renders it as one line:
 
 ```
