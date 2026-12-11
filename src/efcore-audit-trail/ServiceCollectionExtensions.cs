@@ -102,24 +102,36 @@ public static class ServiceCollectionExtensions
     /// Registers <see cref="AuditTrailOptions"/> (singleton) and <see cref="AuditTrailInterceptor"/> (scoped).
     /// The caller must register <see cref="IAuditUserProvider"/> and <see cref="IAuditStore"/> separately.
     /// </summary>
+    /// <remarks>
+    /// Only the first call has an effect. If <see cref="AuditTrailOptions"/> is already registered, later calls return
+    /// without running <paramref name="configure"/>.
+    /// </remarks>
     /// <param name="services">Service collection to add registrations to.</param>
-    /// <param name="configure">Optional callback that configures the <see cref="AuditTrailOptions"/> singleton.</param>
+    /// <param name="configure">Optional callback that configures the <see cref="AuditTrailOptions"/> singleton. It runs once
+    /// at registration to validate the result, and again when the singleton is first resolved.</param>
     /// <returns>The same service collection for chaining.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="services"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The options produced by <paramref name="configure"/> are invalid. Nothing is registered in that case.
+    /// See <see cref="AuditTrailOptionsValidator.Validate"/>.
+    /// </exception>
     public static IServiceCollection AddAuditTrail(
         this IServiceCollection services,
         Action<AuditTrailOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.AddSingleton(_ =>
+        if (services.Any(d => d.ServiceType == typeof(AuditTrailOptions)))
         {
-            var options = new AuditTrailOptions();
-            configure?.Invoke(options);
-            return options;
-        });
+            return services;
+        }
 
-        services.AddScoped(sp => new AuditTrailInterceptor(
+        // Validate eagerly so misconfiguration fails at startup rather than at the first DbContext resolution.
+        CreateOptions(configure);
+
+        services.TryAddSingleton(_ => CreateOptions(configure));
+
+        services.TryAddScoped(sp => new AuditTrailInterceptor(
             sp.GetRequiredService<AuditTrailOptions>(),
             sp.GetRequiredService<IAuditUserProvider>(),
             sp.GetRequiredService<IAuditStore>()));
@@ -137,6 +149,7 @@ public static class ServiceCollectionExtensions
     /// <param name="configure">Optional callback that configures the <see cref="AuditTrailOptions"/> singleton.</param>
     /// <returns>The same service collection for chaining.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="services"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">See <see cref="AddAuditTrail(IServiceCollection, Action{AuditTrailOptions}?)"/>.</exception>
     public static IServiceCollection AddAuditTrail<TUserProvider, TStore>(
         this IServiceCollection services,
         Action<AuditTrailOptions>? configure = null)
@@ -148,5 +161,13 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<IAuditUserProvider, TUserProvider>();
         services.TryAddScoped<IAuditStore, TStore>();
         return services.AddAuditTrail(configure);
+    }
+
+    private static AuditTrailOptions CreateOptions(Action<AuditTrailOptions>? configure)
+    {
+        var options = new AuditTrailOptions();
+        configure?.Invoke(options);
+        AuditTrailOptionsValidator.Validate(options);
+        return options;
     }
 }

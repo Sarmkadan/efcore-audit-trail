@@ -153,6 +153,8 @@ new AuditEntry
 
 The optional `configure` callback of `UseAuditTrail` receives an `AuditTrailOptions` instance. Every property has a default, so the callback can be left out.
 
+With dependency injection, `AddAuditTrail` runs `configure` once at registration and validates the result, so an invalid setting throws `InvalidOperationException` at startup. The first `AddAuditTrail` call wins: if the options are already registered, later calls are ignored, including their `configure` callbacks.
+
 | Property | Type | Default | Purpose |
 |---|---|---|---|
 | `TableName` | `string` | `AuditLog` | Table that `AuditLogRecord` maps to when the model is configured with `ApplyAuditLog`. Pass the same name to `ApplyAuditLog`. |
