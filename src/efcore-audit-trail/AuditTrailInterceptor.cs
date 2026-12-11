@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -32,7 +33,9 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
         _store = store ?? throw new ArgumentNullException(nameof(store));
     }
 
-    private List<(AuditEntry Entry, EntityEntry? Tracked)> _pending = [];
+    // One batch per saving context, so interceptors shared between contexts (pooled or singleton
+    // options) and nested saves on other contexts do not overwrite each other's captured changes.
+    private readonly ConditionalWeakTable<DbContext, List<(AuditEntry Entry, EntityEntry? Tracked)>> _pending = new();
 
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="eventData"/> is <c>null</c>.</exception>
@@ -58,7 +61,12 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
     private void Capture(DbContextEventData eventData)
     {
         // A null context means there is nothing to audit for this save.
-        _pending = eventData.Context is null ? [] : CaptureChanges(eventData.Context);
+        if (eventData.Context is null)
+        {
+            return;
+        }
+
+        _pending.AddOrUpdate(eventData.Context, CaptureChanges(eventData.Context));
     }
 
     /// <inheritdoc />
@@ -69,23 +77,26 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(eventData);
-        if (eventData.Context is null)
+        var context = eventData.Context;
+        if (context is null)
         {
-            _pending = [];
             return result;
         }
 
         try
         {
-            var entries = ResolveEntries();
-            if (entries.Count > 0)
+            if (_pending.TryGetValue(context, out var pending))
             {
-                await _store.SaveAsync(entries, cancellationToken);
+                var entries = ResolveEntries(pending);
+                if (entries.Count > 0)
+                {
+                    await _store.SaveAsync(entries, cancellationToken);
+                }
             }
         }
         finally
         {
-            _pending = [];
+            _pending.Remove(context);
         }
 
         return result;
@@ -96,23 +107,26 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
     public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
     {
         ArgumentNullException.ThrowIfNull(eventData);
-        if (eventData.Context is null)
+        var context = eventData.Context;
+        if (context is null)
         {
-            _pending = [];
             return result;
         }
 
         try
         {
-            var entries = ResolveEntries();
-            if (entries.Count > 0)
+            if (_pending.TryGetValue(context, out var pending))
             {
-                _store.SaveAsync(entries).GetAwaiter().GetResult();
+                var entries = ResolveEntries(pending);
+                if (entries.Count > 0)
+                {
+                    _store.SaveAsync(entries).GetAwaiter().GetResult();
+                }
             }
         }
         finally
         {
-            _pending = [];
+            _pending.Remove(context);
         }
 
         return result;
@@ -123,24 +137,31 @@ public sealed class AuditTrailInterceptor : SaveChangesInterceptor
         DbContextErrorEventData eventData,
         CancellationToken cancellationToken = default)
     {
-        _pending = [];
+        if (eventData.Context is not null)
+        {
+            _pending.Remove(eventData.Context);
+        }
+
         return Task.CompletedTask;
     }
 
     /// <inheritdoc />
     public override void SaveChangesFailed(DbContextErrorEventData eventData)
     {
-        _pending = [];
+        if (eventData.Context is not null)
+        {
+            _pending.Remove(eventData.Context);
+        }
     }
 
     /// <summary>
     /// Turns the captured entries into final audit entries. Keys of inserted entities are only known
     /// after the save, so they are re-read from the tracked <see cref="EntityEntry"/>.
     /// </summary>
-    private List<AuditEntry> ResolveEntries()
+    private static List<AuditEntry> ResolveEntries(List<(AuditEntry Entry, EntityEntry? Tracked)> pending)
     {
-        var entries = new List<AuditEntry>(_pending.Count);
-        foreach (var (entry, tracked) in _pending)
+        var entries = new List<AuditEntry>(pending.Count);
+        foreach (var (entry, tracked) in pending)
         {
             entries.Add(entry.Operation == AuditOperation.Insert && tracked is not null
                 ? WithResolvedKey(entry, tracked)
